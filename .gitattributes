@@ -1,0 +1,6 @@
+# Windows saves text files with CRLF line endings; GitHub's runners are Linux.
+# Store and check out every text file with LF so scripts and workflows behave the same everywhere.
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.gif binary

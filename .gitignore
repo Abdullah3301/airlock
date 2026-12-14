@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+# Secrets and local tool settings: never committed
+.env
+.env.*
+*.pem
+.claude/
+
+# Terraform: state and plans can hold account details
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+crash.log
+*.tfvars
+
+# Local scratch
+findings/

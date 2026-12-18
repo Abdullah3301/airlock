@@ -1,0 +1,15 @@
+.git
+.github
+.githooks
+.venv
+__pycache__
+*.pyc
+.pytest_cache
+.ruff_cache
+infra
+tests
+docs
+.env
+.env.*
+*.pem
+.claude

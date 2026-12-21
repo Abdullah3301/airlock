@@ -49,21 +49,21 @@ jobs:
   python:
     needs: changes
     if: ${{ needs.changes.outputs.python == 'true' }}
-    uses: ./.github/workflows/_python.yml
+    uses: $/.github/workflows/_python.yml
     permissions:
       contents: read
 
   docker:
     needs: changes
     if: ${{ needs.changes.outputs.docker == 'true' }}
-    uses: ./.github/workflows/_docker.yml
+    uses: $/.github/workflows/_docker.yml
     permissions:
       contents: read
 
   terraform:
     needs: changes
     if: ${{ needs.changes.outputs.terraform == 'true' }}
-    uses: ./.github/workflows/_terraform.yml
+    uses: $/.github/workflows/_terraform.yml
     permissions:
       contents: read
       id-token: write
@@ -73,7 +73,7 @@ jobs:
       AWS_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}
 
   security:
-    uses: ./.github/workflows/_security.yml
+    uses: $/.github/workflows/_security.yml
     permissions:
       contents: read
       pull-requests: read

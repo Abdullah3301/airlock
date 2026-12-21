@@ -1,20 +1,9 @@
 name: docker
-# Reusable lane. On a PR: lint, build and scan the image.
-# On merge (publish: true): build once, push to ECR by digest, scan it, sign it.
+# Reusable lane for pull requests: lint the Dockerfile, build the image, scan it.
+# It never pushes or signs: that's _publish.yml, called only on merge.
 
 on:
   workflow_call:
-    inputs:
-      publish:
-        type: boolean
-        default: false
-    secrets:
-      AWS_ACCOUNT_ID:
-        required: false
-    outputs:
-      digest:
-        description: The pushed image digest (sha256:...)
-        value: ${{ jobs.publish.outputs.digest }}
 
 permissions: {}
 
@@ -25,7 +14,6 @@ defaults:
 jobs:
   check:
     name: Image build + scan
-    if: ${{ !inputs.publish }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -86,62 +74,3 @@ jobs:
           name: findings-docker
           path: findings/
           retention-days: 1
-
-  publish:
-    name: Build once, push, sign
-    if: ${{ inputs.publish }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    environment: dev
-    permissions:
-      contents: read
-      id-token: write       # log in to AWS with OIDC, and sign
-      attestations: write   # store the signature
-    outputs:
-      digest: ${{ steps.push.outputs.digest }}
-    steps:
-      - uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: docker/setup-buildx-action@v4.4.1
-
-      - name: Log in to AWS (OIDC, no stored keys)
-        uses: aws-actions/configure-aws-credentials@v6.3.3
-        with:
-          role-to-assume: arn:aws:iam::${{ secrets.AWS_ACCOUNT_ID }}:role/airlock-gha-deploy
-          aws-region: ${{ vars.AWS_REGION }}
-          mask-aws-account-id: true
-
-      - name: Log in to ECR
-        id: ecr
-        uses: aws-actions/amazon-ecr-login@v2.2.1
-
-      - name: Build once and push by digest
-        id: push
-        uses: docker/build-push-action@v7.4.0
-        with:
-          context: .
-          platforms: linux/amd64
-          push: true
-          tags: ${{ steps.ecr.outputs.registry }}/airlock:${{ github.sha }}
-          build-args: GIT_SHA=${{ github.sha }}
-          cache-from: type=gha
-          provenance: false   # Lambda needs a plain image manifest
-          sbom: false
-
-      - name: Trivy scan of the pushed image
-        uses: aquasecurity/trivy-action@v0.36.0
-        with:
-          scan-type: image
-          image-ref: ${{ steps.ecr.outputs.registry }}/airlock@${{ steps.push.outputs.digest }}
-          severity: HIGH,CRITICAL
-          ignore-unfixed: true
-          exit-code: "1"
-
-      - name: Sign the build
-        uses: actions/attest-build-provenance@v4.2.2
-        with:
-          subject-name: airlock   # a plain name, so the public signature record holds no account ID
-          subject-digest: ${{ steps.push.outputs.digest }}
-          push-to-registry: false

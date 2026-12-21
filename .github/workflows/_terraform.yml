@@ -1,0 +1,39 @@
+name: terraform
+# Reusable lane. On a PR (mode: plan): format, validate, misconfiguration scan,
+# and a read-only plan for Claude to explain. On merge (mode: apply): plan and apply to dev.
+
+on:
+  workflow_call:
+    inputs:
+      mode:
+        description: plan or apply
+        type: string
+        required: true
+      image-digest:
+        description: The image to create the function with (apply only)
+        type: string
+        default: ""
+    secrets:
+      AWS_ACCOUNT_ID:
+        required: true
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  TF_IN_AUTOMATION: "true"
+  TF_INPUT: "false"
+  TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+
+jobs:
+  plan:
+    name: Terraform checks + plan
+    if: ${{ inputs.mode == 'plan' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write   # log in

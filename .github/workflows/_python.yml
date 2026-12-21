@@ -1,0 +1,52 @@
+name: python
+# Reusable lane: lint and unit tests.
+
+on:
+  workflow_call:
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  lint-test:
+    name: Lint + unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+
+      - name: Install
+        run: pip install -r requirements-dev.txt
+
+      - name: Ruff
+        id: ruff
+        run: |
+          mkdir -p findings
+          ruff check --output-format=concise . | tee findings/ruff.txt
+
+      - name: Pytest
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p findings
+          pytest -q | tee findings/pytest.txt
+
+      - name: Save findings for Claude
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: findings-python
+          path: findings/
+          retention-days: 1

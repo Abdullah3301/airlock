@@ -36,4 +36,116 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
-      id-token: write   # log in
+      id-token: write   # log in to AWS with the read-only plan role
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: hashicorp/setup-terraform@v4.0.1
+        with:
+          terraform_version: 1.17.3
+          terraform_wrapper: false
+
+      - name: Make the findings folder
+        run: mkdir -p findings
+
+      - name: Format
+        run: terraform fmt -check -recursive -diff infra | tee findings/terraform-fmt.txt
+
+      - name: Validate bootstrap
+        if: ${{ !cancelled() }}
+        run: |
+          terraform -chdir=infra/bootstrap init -backend=false -no-color
+          terraform -chdir=infra/bootstrap validate -no-color
+
+      - name: Trivy misconfiguration scan
+        if: ${{ !cancelled() }}
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: config
+          scan-ref: infra
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          format: table
+          output: findings/trivy-config.txt
+
+      - name: Log in to AWS (read-only plan role)
+        if: ${{ !cancelled() }}
+        uses: aws-actions/configure-aws-credentials@v6.3.3
+        with:
+          role-to-assume: arn:aws:iam::${{ secrets.AWS_ACCOUNT_ID }}:role/airlock-gha-plan
+          aws-region: ${{ vars.AWS_REGION }}
+          mask-aws-account-id: true
+
+      - name: Init and validate app
+        if: ${{ !cancelled() }}
+        run: |
+          terraform -chdir=infra/app init -no-color -backend-config="bucket=$TF_STATE_BUCKET"
+          terraform -chdir=infra/app validate -no-color
+
+      - name: Plan (read-only, no lock)
+        if: ${{ !cancelled() }}
+        env:
+          ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}
+        run: |
+          terraform -chdir=infra/app plan -no-color -lock=false -out=tfplan
+          # The artifact is downloadable, so swap the account ID out before saving it.
+          terraform -chdir=infra/app show -no-color tfplan \
+            | sed "s/${ACCOUNT_ID}/<account-id>/g" > findings/terraform-plan.txt
+          grep -E '^(Plan:|No changes)' findings/terraform-plan.txt >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Show findings
+        if: ${{ !cancelled() }}
+        run: cat findings/trivy-config.txt || true
+
+      - name: Save findings for Claude
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: findings-terraform
+          path: findings/
+          retention-days: 1
+
+  apply:
+    name: Terraform apply (dev)
+    if: ${{ inputs.mode == 'apply' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: dev
+    permissions:
+      contents: read
+      id-token: write   # log in to AWS with the deploy role
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: hashicorp/setup-terraform@v4.0.1
+        with:
+          terraform_version: 1.17.3
+          terraform_wrapper: false
+
+      - name: Log in to AWS (OIDC, no stored keys)
+        uses: aws-actions/configure-aws-credentials@v6.3.3
+        with:
+          role-to-assume: arn:aws:iam::${{ secrets.AWS_ACCOUNT_ID }}:role/airlock-gha-deploy
+          aws-region: ${{ vars.AWS_REGION }}
+          mask-aws-account-id: true
+
+      - name: Image to create the function with
+        env:
+          DIGEST: ${{ inputs.image-digest }}
+        run: |
+          repo=$(aws ecr describe-repositories --repository-names airlock \
+            --query 'repositories[0].repositoryUri' --output text)
+          echo "TF_VAR_image_uri=${repo}@${DIGEST}" >> "$GITHUB_ENV"
+
+      - name: Init
+        run: terraform -chdir=infra/app init -no-color -backend-config="bucket=$TF_STATE_BUCKET"
+
+      - name: Plan
+        run: terraform -chdir=infra/app plan -no-color -out=tfplan
+
+      - name: Apply
+        run: terraform -chdir=infra/app apply -no-color tfplan

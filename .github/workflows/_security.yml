@@ -35,4 +35,57 @@ jobs:
       - name: Save the result for Claude
         if: ${{ !cancelled() }}
         env:
-          OUTCOME: ${{
+          OUTCOME: ${{ steps.gitleaks.outcome }}
+        run: |
+          mkdir -p findings
+          echo "gitleaks (secrets in code and history): ${OUTCOME}" > findings/gitleaks.txt
+
+      - uses: actions/upload-artifact@v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: findings-secrets
+          path: findings/
+          retention-days: 1
+
+  workflows:
+    name: Workflow scans (zizmor + lockfile)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: zizmor
+        id: zizmor
+        uses: zizmorcore/zizmor-action@v0.9.2
+        with:
+          version: 1.33.1
+          advanced-security: false   # print findings and fail the job, instead of only uploading them
+          annotations: true
+
+      - name: Every action pinned in actions.lock
+        id: lock
+        if: ${{ !cancelled() }}
+        uses: github/gh-actions-lock@verify/v0.5.1
+
+      - name: Save the results for Claude
+        if: ${{ !cancelled() }}
+        env:
+          ZIZMOR: ${{ steps.zizmor.outcome }}
+          LOCK: ${{ steps.lock.outcome }}
+        run: |
+          mkdir -p findings
+          {
+            echo "zizmor (risky workflow patterns): ${ZIZMOR}"
+            echo "actions.lock (every action pinned to a commit): ${LOCK}"
+          } > findings/workflows.txt
+
+      - uses: actions/upload-artifact@v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: findings-workflows
+          path: findings/
+          retention-days: 1

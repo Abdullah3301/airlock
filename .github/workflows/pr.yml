@@ -1,0 +1,98 @@
+name: pr
+# Every pull request: run only the lanes whose files changed, in parallel,
+# then one gate decides. (Claude's review joins in Step 5.)
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true   # a new push cancels the old run
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  changes:
+    name: What changed?
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      python: ${{ steps.filter.outputs.python }}
+      docker: ${{ steps.filter.outputs.docker }}
+      terraform: ${{ steps.filter.outputs.terraform }}
+    steps:
+      - uses: dorny/paths-filter@v4.0.3
+        id: filter
+        with:
+          filters: |
+            python:
+              - 'app/**'
+              - 'tests/**'
+              - 'requirements*.txt'
+              - 'pyproject.toml'
+            docker:
+              - 'Dockerfile'
+              - '.dockerignore'
+              - 'app/**'
+              - 'requirements.txt'
+            terraform:
+              - 'infra/**'
+
+  python:
+    needs: changes
+    if: ${{ needs.changes.outputs.python == 'true' }}
+    uses: $/.github/workflows/_python.yml
+    permissions:
+      contents: read
+
+  docker:
+    needs: changes
+    if: ${{ needs.changes.outputs.docker == 'true' }}
+    uses: $/.github/workflows/_docker.yml
+    permissions:
+      contents: read
+
+  terraform:
+    needs: changes
+    if: ${{ needs.changes.outputs.terraform == 'true' }}
+    uses: $/.github/workflows/_terraform.yml
+    permissions:
+      contents: read
+      id-token: write
+    with:
+      mode: plan
+    secrets:
+      AWS_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}
+
+  security:
+    uses: $/.github/workflows/_security.yml
+    permissions:
+      contents: read
+      pull-requests: read
+
+  gate:
+    name: ci-gate
+    needs: [changes, python, docker, terraform, security]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Every job passed, or was skipped because its files didn't change
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$RESULTS"
+          if jq -e 'to_entries | map(.value.result) | any(. == "failure" or . == "cancelled")' <<< "$RESULTS" > /dev/null; then
+            echo "Blocked: at least one job failed." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "All clear." >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,76 @@
+name: docker
+# Reusable lane for pull requests: lint the Dockerfile, build the image, scan it.
+# It never pushes or signs: that's _publish.yml, called only on merge.
+
+on:
+  workflow_call:
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    name: Image build + scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Make the findings folder
+        run: mkdir -p findings
+
+      - name: Lint the Dockerfile
+        uses: hadolint/hadolint-action@v3.5.0
+        with:
+          dockerfile: Dockerfile
+          failure-threshold: warning
+          output-file: findings/hadolint.txt
+
+      - uses: docker/setup-buildx-action@v4.4.1
+        if: ${{ !cancelled() }}
+
+      - name: Build
+        if: ${{ !cancelled() }}
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: airlock:ci
+          build-args: GIT_SHA=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          provenance: false
+          sbom: false
+
+      - name: Trivy image scan
+        if: ${{ !cancelled() }}
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: image
+          image-ref: airlock:ci
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          format: table
+          output: findings/trivy-image.txt
+
+      - name: Show findings
+        if: ${{ !cancelled() }}
+        run: cat findings/*.txt || true
+
+      - name: Save findings for Claude
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: findings-docker
+          path: findings/
+          retention-days: 1
